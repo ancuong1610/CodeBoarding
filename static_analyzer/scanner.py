@@ -3,12 +3,13 @@ import logging
 import platform
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 from static_analyzer.programming_language import ProgrammingLanguage, ProgrammingLanguageBuilder
 from infra.repo_utils.ignore import RepoIgnoreManager
 from infra.monitoring.telemetry.events import track_tech_stack
-from infra.tool_registry.paths import is_wsl
+from infra.tool_registry.paths import external_command, is_wsl
 from infra.utils import get_config
 
 logger = logging.getLogger(__name__)
@@ -63,8 +64,9 @@ def _tokei_failure_message(
 
 
 class ProjectScanner:
-    def __init__(self, repo_location: Path):
+    def __init__(self, repo_location: Path, safe_static: bool = False):
         self.repo_location = repo_location
+        self.safe_static = safe_static
         self.all_text_files: list[str] = []
 
     def scan(self) -> list[ProgrammingLanguage]:
@@ -78,8 +80,12 @@ class ProjectScanner:
         """
 
         commands = get_config("tools")["tokei"]["command"]
+        cwd = self.repo_location
         try:
-            result = subprocess.run(commands, cwd=self.repo_location, capture_output=True, text=True, check=True)
+            if self.safe_static:
+                commands = [*external_command(commands, self.repo_location), str(self.repo_location.resolve())]
+                cwd = Path(sys.base_prefix)
+            result = subprocess.run(commands, cwd=cwd, capture_output=True, text=True, check=True)
         except FileNotFoundError as exc:
             raise RuntimeError(
                 _tokei_failure_message(

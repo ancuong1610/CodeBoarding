@@ -1,5 +1,10 @@
 import argparse
 import logging
+import os
+import shutil
+import sys
+from contextlib import chdir
+from dataclasses import replace
 from pathlib import Path
 
 from tqdm import tqdm
@@ -7,7 +12,7 @@ from tqdm import tqdm
 from agents.llm_config import LLMConfigError
 from agents.llm_errors import LLMAuthError, LLMQuotaError
 from diagram_analysis.exceptions import ScopeSemanticsError
-from codeboarding_cli.bootstrap import bootstrap_environment, resolve_local_run_paths
+from codeboarding_cli.bootstrap import bootstrap_environment, resolve_local_run_paths, resolve_user_config_path
 from codeboarding_cli.view_instructions import print_view_instructions
 from codeboarding_workflows.analysis import run_full
 from codeboarding_workflows.orchestration import run_analysis_pipeline
@@ -20,6 +25,7 @@ from output_generators.rendering import render_docs
 from infra.repo_utils import get_branch, store_token
 from infra.repo_utils.git_ops import get_current_commit
 from infra.repo_utils.ignore import initialize_codeboardingignore
+from infra.tool_registry.paths import embedded_node_path, get_servers_dir
 from infra.utils import ANALYSIS_FILENAME, CODEBOARDING_DIR_NAME, copy_files, monitoring_enabled
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,14 @@ def add_arguments(subparsers: argparse._SubParsersAction, parents: list[argparse
         "--upload",
         action="store_true",
         help="Upload onboarding materials to GeneratedOnBoardings repo (remote only)",
+    )
+    parser.add_argument(
+        "--safe-static",
+        action="store_true",
+        help=(
+            "Analyze local Python, JavaScript, and TypeScript without project build tools or pickle caches. "
+            "Requires installed tools and a private external output directory."
+        ),
     )
     parser.add_argument(
         "--force",
@@ -65,6 +79,14 @@ def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser
     has_remote_repos = bool(args.repositories)
     has_local_repo = args.local is not None
 
+    if args.safe_static:
+        if not has_local_repo:
+            parser.error("--safe-static requires --local")
+        if not args.output_dir or args.output_dir.resolve().is_relative_to(args.local.resolve()):
+            parser.error("--safe-static requires --output-dir outside the repository")
+        if args.binary_location is not None:
+            parser.error("--safe-static uses the engine's installed tools and cannot use --binary-location")
+
     if has_remote_repos == has_local_repo:
         parser.error("Provide either one or more remote repositories or --local, but not both.")
     elif not has_local_repo:
@@ -86,15 +108,33 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
     if args.local is None:
         _run_remote(args)
-    else:
-        _run_local(args)
+        return
+    if args.safe_static:
+        paths = resolve_local_run_paths(args)
+        servers_dir = get_servers_dir()
+        node_paths = (os.getenv("CODEBOARDING_NODE_PATH"), embedded_node_path(servers_dir), shutil.which("node"))
+        trusted_paths = [Path.home(), servers_dir, Path(sys.executable), Path(sys.base_prefix)]
+        trusted_paths.extend(Path(path) for path in node_paths if path)
+        if not args.no_llm:
+            trusted_paths.append(resolve_user_config_path())
+        if any(path.resolve().is_relative_to(paths.repo_path) for path in trusted_paths):
+            parser.error("--safe-static requires HOME, installed tools and user config outside the repository")
+        paths.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        output_stat = paths.output_dir.stat()
+        if os.name == "posix" and (output_stat.st_uid != os.getuid() or output_stat.st_mode & 0o077):
+            parser.error("--safe-static requires an output directory owned by you with mode 0700")
+        # Provider model metadata is cached relative to cwd.
+        with chdir(paths.output_dir):
+            _run_local(args, paths)
+        return
+    _run_local(args)
 
 
-def _run_local(args: argparse.Namespace) -> None:
-    run_paths = resolve_local_run_paths(args)
+def _run_local(args: argparse.Namespace, run_paths: RunPaths | None = None) -> None:
+    run_paths = run_paths or resolve_local_run_paths(args)
 
     try:
-        bootstrap_environment(run_paths.output_dir, args.binary_location, args.no_llm)
+        bootstrap_environment(run_paths.output_dir, args.binary_location, args.no_llm, safe_static=args.safe_static)
     except LLMConfigError as exc:
         logger.error("LLM provider not configured: %s", exc)
         raise SystemExit(1) from exc
@@ -105,14 +145,17 @@ def _run_local(args: argparse.Namespace) -> None:
     initialize_codeboardingignore(run_paths.output_dir)
 
     def scope(src: SourceContext, run_context: RunContext) -> None:
+        if args.safe_static and should_monitor:
+            run_context = replace(run_context, log_path=str(run_paths.output_dir / "monitoring" / run_context.run_id))
         run_full(
             RunPaths(repo_path=src.repo_path, output_dir=src.artifact_dir, project_name=src.project_name),
             run_context,
             depth_cap=args.depth_cap,
             monitoring_enabled=should_monitor,
-            force_full=args.force,
-            source_sha=get_current_commit(src.repo_path),
+            force_full=args.force or args.safe_static,
+            source_sha=None if args.safe_static else get_current_commit(src.repo_path),
             no_llm=args.no_llm,
+            safe_static=args.safe_static,
         )
 
     run_analysis_pipeline(

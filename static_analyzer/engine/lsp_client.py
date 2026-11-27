@@ -121,9 +121,13 @@ class LSPClient:
         error_verdict: Callable[[dict], ErrorVerdict] | None = None,
         workspace_folders: list[Path] | None = None,
         commands: list[dict] | None = None,
+        process_cwd: Path | None = None,
+        announce_project_root: bool = True,
     ) -> None:
         self._command = command
         self._project_root = project_root
+        self._process_cwd = process_cwd or project_root
+        self._announce_project_root = announce_project_root
         self._init_options = init_options or {}
         self._default_timeout = default_timeout
         # Bounds ``initialize`` only, which some servers hold until the project's build is imported.
@@ -202,7 +206,7 @@ class LSPClient:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=env,
-                cwd=str(self._project_root),
+                cwd=str(self._process_cwd),
             )
         except PermissionError as exc:
             binary = self._command[0] if self._command else "<lsp>"
@@ -262,8 +266,8 @@ class LSPClient:
             "initialize",
             {
                 "processId": os.getpid(),
-                "rootUri": root_uri,
-                "rootPath": str(self._project_root),
+                "rootUri": root_uri if self._announce_project_root else None,
+                "rootPath": str(self._project_root) if self._announce_project_root else None,
                 "capabilities": capabilities,
                 "workspaceFolders": [
                     {"uri": folder.as_uri(), "name": folder.name}

@@ -71,6 +71,7 @@ class TestGenerateAnalysis(unittest.TestCase):
                 static_analyzer=None,
                 changes=None,
                 no_llm=False,
+                safe_static=False,
             )
             mock_generator.generate_analysis.assert_called_once()
 
@@ -465,6 +466,7 @@ class TestFullCliLocal(unittest.TestCase):
         args.upload = False
         args.enable_monitoring = False
         args.force = False
+        args.safe_static = False
         args.render = None
         for k, v in overrides.items():
             setattr(args, k, v)
@@ -607,7 +609,7 @@ class TestValidateArguments(unittest.TestCase):
     def test_valid_local(self):
         with tempfile.TemporaryDirectory() as repo_path:
             parser = MagicMock()
-            args = MagicMock()
+            args = MagicMock(safe_static=False)
             args.repositories = None
             args.local = Path(repo_path)
             args.output_dir = None
@@ -637,7 +639,7 @@ class TestValidateArguments(unittest.TestCase):
 
     def test_valid_remote(self):
         parser = MagicMock()
-        args = MagicMock()
+        args = MagicMock(safe_static=False)
         args.repositories = ["https://github.com/test/repo"]
         args.local = None
         args.output_dir = None
@@ -650,7 +652,7 @@ class TestValidateArguments(unittest.TestCase):
 
     def test_both_local_and_remote_errors(self):
         parser = MagicMock()
-        args = MagicMock()
+        args = MagicMock(safe_static=False)
         args.repositories = ["https://github.com/test/repo"]
         args.local = "/path/to/repo"
         args.output_dir = None
@@ -663,7 +665,7 @@ class TestValidateArguments(unittest.TestCase):
     def test_upload_with_local_errors(self):
         with tempfile.TemporaryDirectory() as repo_path:
             parser = MagicMock()
-            args = MagicMock()
+            args = MagicMock(safe_static=False)
             args.repositories = None
             args.local = Path(repo_path)
             args.output_dir = None

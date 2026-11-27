@@ -589,10 +589,14 @@ class DiagramGenerator:
         static_analyzer: StaticAnalyzer | None = None,
         changes: ChangeSet | None = None,
         no_llm: bool = False,
+        safe_static: bool = False,
     ):
         self.repo_location = repo_location
         # No model is initialised or called: names stay deterministic, descriptions empty, key edges static.
         self.no_llm = no_llm
+        if safe_static and static_analyzer is not None:
+            raise ValueError("Safe static analysis cannot reuse a running static analyzer")
+        self.safe_static = safe_static
         self.temp_folder = temp_folder
         self.repo_name = repo_name
         self.output_dir = output_dir
@@ -705,7 +709,7 @@ class DiagramGenerator:
             self._incremental_preparation = self._prepare_incremental_clustering(root_analysis, sub_analyses, depth)
         elif target_component is None:
             if not static_analysis.present_languages():
-                scanned = ProjectScanner(self.repo_location).scan()
+                scanned = ProjectScanner(self.repo_location, safe_static=self.safe_static).scan()
                 raise StaticAnalysisFatalError(_empty_analysis_message(self.repo_name, scanned))
             service = ClusteringService(self._grouper(), self.repo_location)
             self.clustering_hierarchy = service.build_full_hierarchy(static_analysis, depth)
@@ -721,7 +725,7 @@ class DiagramGenerator:
 
         # --- Capture Static Analysis Stats ---
         static_stats: dict[str, Any] = {"repo_name": self.repo_name, "languages": {}}
-        scanner = ProjectScanner(self.repo_location)
+        scanner = ProjectScanner(self.repo_location, safe_static=self.safe_static)
         loc_by_language = {pl.language: pl.size for pl in scanner.scan()}
         for language in sorted(static_analysis.present_languages(), key=str):
             files = static_analysis.source_files_of_language(language)
@@ -1280,11 +1284,12 @@ class DiagramGenerator:
             source_sha=self.source_sha,
             cache_dir=self.output_dir,
             changed_files=self._changed_files_for_static_analysis(),
+            safe_static=self.safe_static,
         )
 
     def _persist_static_analysis_artifact(self) -> None:
-        """Persist the static-analysis artifact."""
-        if self.static_analysis is None:
+        """Persist the static-analysis artifact for incremental workflows."""
+        if self.safe_static or self.static_analysis is None:
             return
         if self.source_sha is None:
             raise RuntimeError("Cannot persist static analysis without a source SHA")

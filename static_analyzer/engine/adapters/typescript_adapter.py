@@ -8,6 +8,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from infra.repo_utils.ignore import RepoIgnoreManager
+from infra.tool_registry.paths import get_servers_dir
 from static_analyzer.config import Language
 from static_analyzer.engine.language_adapter import LanguageAdapter
 from static_analyzer.exceptions import WorkspaceSetupError
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 class TypeScriptAdapter(LanguageAdapter):
+    def __init__(self, safe_static: bool = False) -> None:
+        self._safe_static = safe_static
 
     @property
     def results_language(self) -> Language:
@@ -38,7 +41,23 @@ class TypeScriptAdapter(LanguageAdapter):
     def language_id(self) -> str:
         return "typescript"
 
+    def get_lsp_command(self, project_root: Path) -> list[str]:
+        if self._safe_static and self._installed_tsserver().resolve().is_relative_to(project_root.resolve()):
+            raise WorkspaceSetupError("Safe static analysis cannot launch tsserver from inside the repository")
+        return super().get_lsp_command(project_root)
+
     def get_lsp_init_options(self, ignore_manager: RepoIgnoreManager | None = None) -> dict:
+        if self._safe_static:
+            # The language server otherwise discovers executable TypeScript in the project.
+            tsserver = self._installed_tsserver().resolve()
+            if not tsserver.is_file():
+                raise WorkspaceSetupError(
+                    "Safe static analysis requires the engine-installed TypeScript server. Run codeboarding-setup to install it."
+                )
+            return {
+                "tsserver": {"useSyntaxServer": "never", "path": str(tsserver)},
+                "disableAutomaticTypingAcquisition": True,
+            }
         # Why: by default a syntax-only server answers while the project still loads, and a definition
         # that needs an inferred type -- ``.then(t => t.serialize())`` -- comes back empty on a cold start.
         # Why the plugin: a call into a sibling workspace package of an uninstalled, unbuilt checkout resolves nowhere;
@@ -50,6 +69,8 @@ class TypeScriptAdapter(LanguageAdapter):
 
     def get_lsp_commands(self, project_root: Path) -> list[dict]:
         """Hands the workspace members to the plugin; tsserver gives the configuration to each project it loads."""
+        if self._safe_static:
+            return []
         members = workspace_members(project_root)
         if not members:
             return []
@@ -75,6 +96,9 @@ class TypeScriptAdapter(LanguageAdapter):
 
     def get_all_packages(self, source_files: list[Path], project_root: Path) -> set[str]:
         return self._get_hierarchical_packages(source_files, project_root)
+
+    def _installed_tsserver(self) -> Path:
+        return get_servers_dir() / "node_modules" / "typescript" / "lib" / "tsserver.js"
 
 
 class JavaScriptAdapter(TypeScriptAdapter):

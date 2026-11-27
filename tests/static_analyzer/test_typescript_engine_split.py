@@ -115,6 +115,7 @@ def test_a_warm_start_re_analyses_fully_as_the_parts_and_updates_changed_files_o
 def test_tsserver_heap_is_its_share_of_the_budget_less_what_node_holds_outside_it(slots: int, share: int):
     analyzer = StaticAnalyzer.__new__(StaticAnalyzer)
     analyzer._server_slots = slots
+    analyzer._safe_static = False
     analyzer.ignore_manager = MagicMock()
     analyzer._request_timeout_override = None
     options = {}

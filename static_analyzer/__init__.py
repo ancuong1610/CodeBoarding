@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,7 +17,7 @@ from static_analyzer.cfg import CallGraph
 from static_analyzer.config import AdapterName, Language
 from static_analyzer.csharp_config_scanner import SOLUTION_GLOBS, CSharpConfigScanner, CSharpProjectConfig
 from static_analyzer.dotnet_solution import solution_projects
-from static_analyzer.engine.adapters import get_adapter
+from static_analyzer.engine.adapters import JavaScriptAdapter, PythonAdapter, TypeScriptAdapter, get_adapter
 from static_analyzer.engine.call_graph_builder import CallGraphBuilder
 from static_analyzer.engine.hierarchy_builder import link_declared_bases
 from static_analyzer.engine.language_adapter import LanguageAdapter
@@ -39,6 +40,7 @@ from static_analyzer.typescript_config_scanner import TypeScriptConfigScanner
 from static_analyzer.workspace_dependencies import install_workspace_dependencies
 from infra.monitoring.telemetry.events import track_lsp_result
 from infra.tool_registry import ensure_node_on_path
+from infra.tool_registry.paths import external_command
 from infra.utils import get_artifact_dir
 
 logger = logging.getLogger(__name__)
@@ -146,6 +148,7 @@ def _create_engine_configs(
     programming_languages: list[ProgrammingLanguage],
     repository_path: Path,
     ignore_manager: RepoIgnoreManager,
+    safe_static: bool = False,
 ) -> list[EngineConfig]:
     """Create one ``EngineConfig`` per sub-project from the detected languages.
 
@@ -155,6 +158,16 @@ def _create_engine_configs(
     configs: list[EngineConfig] = []
 
     for adapter_name in _adapter_names_for(programming_languages):
+        if safe_static:
+            if adapter_name == AdapterName.TYPESCRIPT:
+                configs.append(EngineConfig(TypeScriptAdapter(safe_static=True), repository_path))
+            elif adapter_name == AdapterName.JAVASCRIPT:
+                configs.append(EngineConfig(JavaScriptAdapter(safe_static=True), repository_path))
+            elif adapter_name == AdapterName.PYTHON:
+                configs.append(EngineConfig(PythonAdapter(safe_static=True), repository_path))
+            else:
+                logger.warning("Safe static analysis skips the %s adapter", adapter_name)
+            continue
         try:
             adapter = get_adapter(adapter_name)
         except ValueError:
@@ -296,14 +309,26 @@ class StaticAnalyzer:
     Why ``resident_servers=False``: a one-shot run keeps one server up at a time, so its peak is one server's memory.
     """
 
-    def __init__(self, repository_path: Path, changed_files: set[Path] | None = None, resident_servers: bool = True):
+    def __init__(
+        self,
+        repository_path: Path,
+        changed_files: set[Path] | None = None,
+        resident_servers: bool = True,
+        safe_static: bool = False,
+    ):
         self.repository_path = repository_path.resolve()
         # How many servers an analysis runs at once, each for its own engine; 0 keeps one per config resident.
         self._server_slots = max_concurrent_engines() or (0 if resident_servers else 1)
         self.ignore_manager = RepoIgnoreManager(self.repository_path)
-        self.programming_langs = ProjectScanner(self.repository_path).scan()
-        ensure_language_servers({language.lsp_server_key for language in self.programming_langs})
-        self._engine_configs = _create_engine_configs(self.programming_langs, self.repository_path, self.ignore_manager)
+        self.programming_langs = ProjectScanner(self.repository_path, safe_static=safe_static).scan()
+        if not safe_static:
+            ensure_language_servers({language.lsp_server_key for language in self.programming_langs})
+        self._engine_configs = _create_engine_configs(
+            self.programming_langs, self.repository_path, self.ignore_manager, safe_static=safe_static
+        )
+        if safe_static and self.programming_langs and not self._engine_configs:
+            raise StaticAnalysisFatalError("Safe static analysis requires TypeScript, JavaScript, or Python source")
+        self._safe_static = safe_static
         self._engine_clients: list[tuple[EngineConfig, LSPClient]] = []
         # Each adapter's session, from start_clients until its servers are down.
         self._adapter_sessions = ExitStack()
@@ -344,8 +369,9 @@ class StaticAnalyzer:
         if self._clients_started:
             logger.info(f"Clients already started for {self.repository_path}, skipping start.")
             return
-        for adapter in {id(config.adapter): config.adapter for config in self._engine_configs}.values():
-            self._adapter_sessions.enter_context(adapter.session())
+        if not self._safe_static:
+            for adapter in {id(config.adapter): config.adapter for config in self._engine_configs}.values():
+                self._adapter_sessions.enter_context(adapter.session())
         try:
             self._start_engine_clients()
         except BaseException:
@@ -439,6 +465,8 @@ class StaticAnalyzer:
         installs SDKs into a shared directory, so several engines retrying it
         concurrently is worse than one engine reporting it.
         """
+        if self._safe_static:
+            return
         key = (engine_config.adapter.language, engine_config.project_path)
         with self._prepared_lock:
             if key in self._prepared_projects:
@@ -471,7 +499,11 @@ class StaticAnalyzer:
         # One command for every start: JDTLS's command names its workspace, so a restart reopens the projects it
         # imported instead of importing them, and their filters, again.
         command = adapter.get_lsp_command(project_path)
+        if self._safe_static:
+            command = external_command(command, self.repository_path)
         engine_client = self._start_engine_client(engine_config, command, initial or None)
+        if self._safe_static:
+            return engine_client
         try:
             fallback = adapter.fallback_workspace_folders(engine_client, project_path, engine_config.source_files)
             lifted = adapter.lift_import_filters(project_path)
@@ -522,6 +554,9 @@ class StaticAnalyzer:
             error_verdict=adapter.error_verdict,
             workspace_folders=workspace_folders,
             commands=adapter.get_lsp_commands(project_path),
+            process_cwd=Path(sys.base_prefix) if self._safe_static else None,
+            # Without rootUri/rootPath, typescript-language-server cannot fall back to a workspace SDK.
+            announce_project_root=not (self._safe_static and isinstance(adapter, TypeScriptAdapter)),
         )
         try:
             engine_client.start()
@@ -627,6 +662,8 @@ class StaticAnalyzer:
         if self._cached_results is not None:
             return self._cached_results
 
+        if self._safe_static:
+            return None
         load_dir = Path(artifact_dir) if artifact_dir is not None else get_artifact_dir(self.repository_path)
         static_analysis_cache = StaticAnalysisCache(load_dir, self.repository_path)
         cached_results = static_analysis_cache.get(expected_sha=expected_sha)
@@ -760,6 +797,7 @@ class StaticAnalyzer:
                 "('with StaticAnalyzer(...) as sa:') before calling analyze()."
             )
 
+        skip_cache = skip_cache or self._safe_static
         if not skip_cache and self._cached_results is not None:
             logger.info("static_analysis_cache: outcome=memhit")
             return self._cached_results
@@ -1222,6 +1260,7 @@ def get_static_analysis(
     skip_cache: bool = False,
     source_sha: str | None = None,
     changed_files: set[Path] | None = None,
+    safe_static: bool = False,
 ) -> StaticAnalysisResults:
     """CLI orchestrator: get static analysis results with full LSP lifecycle management.
 
@@ -1239,8 +1278,10 @@ def get_static_analysis(
     Returns:
         StaticAnalysisResults reflecting the live source state.
     """
-    install_workspace_dependencies(repo_path)  # before the analyzer: its tsconfig scan reads what ``extends`` names
-    analyzer = StaticAnalyzer(repo_path, changed_files=changed_files, resident_servers=False)
+    if not safe_static:
+        # The tsconfig scan reads what ``extends`` names.
+        install_workspace_dependencies(repo_path)
+    analyzer = StaticAnalyzer(repo_path, changed_files=changed_files, resident_servers=False, safe_static=safe_static)
     with analyzer:
         results = analyzer.analyze(
             cache_dir=cache_dir,

@@ -85,6 +85,18 @@ def get_servers_dir() -> Path:
     return user_data_dir() / "servers"
 
 
+def external_command(command: list[str], repo_path: Path) -> list[str]:
+    """Resolve tools before launch and reject repository-local executable paths."""
+    executable = shutil.which(command[0])
+    if executable is None:
+        raise FileNotFoundError(f"Install {command[0]} before running safe static analysis")
+    paths = [Path(executable), *(Path(arg) for arg in command[1:] if Path(arg).is_absolute())]
+    repo_path = repo_path.resolve()
+    if any(path.resolve().is_relative_to(repo_path) for path in paths):
+        raise RuntimeError("Safe static analysis cannot launch tools installed in the analyzed repository")
+    return [str(Path(executable).absolute()), *command[1:]]
+
+
 # -- Embedded nodeenv layout --------------------------------------------------
 
 

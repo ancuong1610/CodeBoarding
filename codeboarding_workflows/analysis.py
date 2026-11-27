@@ -56,6 +56,7 @@ def build_generator(
     static_analyzer=None,
     changes=None,
     no_llm: bool = False,
+    safe_static: bool = False,
 ) -> DiagramGenerator:
     return DiagramGenerator(
         repo_location=run_paths.repo_path,
@@ -69,6 +70,7 @@ def build_generator(
         static_analyzer=static_analyzer,
         changes=changes,
         no_llm=no_llm,
+        safe_static=safe_static,
     )
 
 
@@ -81,6 +83,7 @@ def run_full(
     static_analyzer=None,
     source_sha: str | None = None,
     no_llm: bool = False,
+    safe_static: bool = False,
 ) -> Path:
     """Full analysis scope — rebuild the whole diagram from scratch."""
     logger.info(f"Running FULL analysis workflow for repo '{run_paths.project_name}'.")
@@ -91,6 +94,7 @@ def run_full(
         monitoring_enabled=monitoring_enabled,
         static_analyzer=static_analyzer,
         no_llm=no_llm,
+        safe_static=safe_static,
     )
     generator.force_full_analysis = force_full
     generator.source_sha = source_sha
