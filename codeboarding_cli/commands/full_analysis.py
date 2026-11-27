@@ -94,7 +94,7 @@ def _run_local(args: argparse.Namespace) -> None:
     run_paths = resolve_local_run_paths(args)
 
     try:
-        bootstrap_environment(run_paths.output_dir, args.binary_location)
+        bootstrap_environment(run_paths.output_dir, args.binary_location, args.no_llm)
     except LLMConfigError as exc:
         logger.error("LLM provider not configured: %s", exc)
         raise SystemExit(1) from exc
@@ -112,6 +112,7 @@ def _run_local(args: argparse.Namespace) -> None:
             monitoring_enabled=should_monitor,
             force_full=args.force,
             source_sha=get_current_commit(src.repo_path),
+            no_llm=args.no_llm,
         )
 
     run_analysis_pipeline(
@@ -132,7 +133,7 @@ def _run_remote(args: argparse.Namespace) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        bootstrap_environment(output_dir, args.binary_location)
+        bootstrap_environment(output_dir, args.binary_location, args.no_llm)
     except LLMConfigError as exc:
         logger.error("LLM provider not configured: %s", exc)
         raise SystemExit(1) from exc
@@ -160,6 +161,7 @@ def _run_remote(args: argparse.Namespace) -> None:
                 depth_cap=args.depth_cap,
                 upload=args.upload,
                 should_monitor=should_monitor,
+                no_llm=args.no_llm,
             )
         except (LLMAuthError, LLMQuotaError, ScopeSemanticsError):
             # The next repository would fail the same way, so stop the run.
@@ -177,6 +179,7 @@ def _process_one_remote(
     depth_cap: int,
     upload: bool,
     should_monitor: bool,
+    no_llm: bool,
 ) -> None:
     def scope(src: SourceContext, run_context: RunContext) -> None:
         repo_output_dir = workspace_root / src.project_name / CODEBOARDING_DIR_NAME
@@ -196,6 +199,7 @@ def _process_one_remote(
                 depth_cap=depth_cap,
                 monitoring_enabled=should_monitor,
                 source_sha=get_current_commit(src.repo_path),
+                no_llm=no_llm,
             )
             render_docs(
                 analysis_path=analysis_path,

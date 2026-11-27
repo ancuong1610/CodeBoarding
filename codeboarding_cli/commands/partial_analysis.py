@@ -39,7 +39,7 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     run_paths = resolve_local_run_paths(args)
 
     try:
-        bootstrap_environment(run_paths.output_dir, args.binary_location)
+        bootstrap_environment(run_paths.output_dir, args.binary_location, args.no_llm)
     except LLMConfigError as exc:
         logger.error("LLM provider not configured: %s", exc)
         raise SystemExit(1) from exc
@@ -53,6 +53,7 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             RunPaths(repo_path=src.repo_path, output_dir=src.artifact_dir, project_name=src.project_name),
             run_context,
             component_id=args.component_id,
+            no_llm=args.no_llm,
         )
 
     run_analysis_pipeline(

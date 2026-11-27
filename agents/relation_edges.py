@@ -7,6 +7,8 @@ from agents.agent_responses import AnalysisInsights, Relation, RelationEdge, Sou
 from infra.clustering_ids import is_self_or_descendant
 from infra.repo_utils.path_utils import normalize_repo_path
 
+STATIC_KEY_EDGE_LIMIT = 3
+
 
 def append_or_merge_relation(
     relations: list[Relation],
@@ -30,6 +32,24 @@ def merge_relations_by_pair(relations: list[Relation], include_relation: bool = 
     for relation in relations:
         append_or_merge_relation(merged, relation, include_relation=include_relation)
     return merged
+
+
+def select_static_key_edges(analysis: AnalysisInsights, repo_dir: Path, limit: int = STATIC_KEY_EDGE_LIMIT) -> None:
+    """Set each relation's key edges to its ``limit`` edges with the most call sites, without descriptions.
+
+    Why: with no model to pick the important edges, the busiest ones stand in. Ties break by the
+    (source, target) method keys, so the choice never depends on traversal order.
+    """
+
+    def method_key(reference: SourceCodeReference) -> tuple[str, str]:
+        return normalize_repo_path(reference.reference_file or "", repo_dir), reference.qualified_name
+
+    for relation in analysis.components_relations:
+        ranked = sorted(
+            relation.all_edges,
+            key=lambda edge: (-len(edge.call_sites), method_key(edge.source), method_key(edge.target)),
+        )
+        relation.key_edges = [edge.model_copy(update={"description": ""}) for edge in ranked[:limit]]
 
 
 def index_relation_endpoints(analysis: AnalysisInsights, repo_dir: Path) -> None:

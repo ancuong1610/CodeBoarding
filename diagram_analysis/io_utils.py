@@ -97,6 +97,7 @@ class _AnalysisFileStore:
         file_coverage_summary: FileCoverageSummary,
         depth_cap: int,
         tree_spec: dict,
+        llm: dict[str, str] | None = None,
         expandable_component_ids: list[str] | None = None,
         sub_expandable_ids: dict[str, list[str]] | None = None,
     ) -> Path:
@@ -144,6 +145,7 @@ class _AnalysisFileStore:
             sub_analyses=sub_analyses_tuples,
             file_coverage_summary=file_coverage_summary,
             tree_spec=tree_spec,
+            llm=llm,
         )
         # Atomic write: build the JSON in a sibling temp file, then rename
         # over the destination.  A crashed process leaves either the prior
@@ -288,6 +290,7 @@ def save_analysis(
     file_coverage_summary: FileCoverageSummary,
     depth_cap: int,
     tree_spec: dict,
+    llm: dict[str, str] | None = None,
     expandable_component_ids: list[str] | None = None,
     sub_expandable_ids: dict[str, list[str]] | None = None,
 ) -> Path:
@@ -306,6 +309,7 @@ def save_analysis(
         file_coverage_summary=file_coverage_summary,
         depth_cap=depth_cap,
         tree_spec=tree_spec,
+        llm=llm,
         expandable_component_ids=expandable_component_ids,
         sub_expandable_ids=sub_expandable_ids,
     )

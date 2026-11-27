@@ -32,6 +32,7 @@ from agents.file_index_models import FileEntry, FileMethodGroup, MethodEntry
 from agents.llm_config import initialize_agent_llm
 from agents.llm_errors import LLMAuthError, LLMQuotaError, is_quota_exhausted, llm_failure_properties
 from agents.relation_edges import (
+    select_static_key_edges,
     index_relation_endpoints,
     preserve_unchanged_relations,
     prune_ungrounded_edges,
@@ -570,6 +571,10 @@ def distinguish_expanded_component_names(
 
 
 class DiagramGenerator:
+    # Set per instance by ``__init__``; the class defaults keep a generator built without it model-backed.
+    no_llm: bool = False
+    _agent_llm: BaseChatModel | None = None
+
     def __init__(
         self,
         repo_location: Path,
@@ -583,8 +588,11 @@ class DiagramGenerator:
         monitoring_enabled: bool = False,
         static_analyzer: StaticAnalyzer | None = None,
         changes: ChangeSet | None = None,
+        no_llm: bool = False,
     ):
         self.repo_location = repo_location
+        # No model is initialised or called: names stay deterministic, descriptions empty, key edges static.
+        self.no_llm = no_llm
         self.temp_folder = temp_folder
         self.repo_name = repo_name
         self.output_dir = output_dir
@@ -633,7 +641,7 @@ class DiagramGenerator:
         self.tree_spec: TreeSpec | None = None
         self._agent_llm: BaseChatModel | None = None
         self._incremental_preparation: _IncrementalPreparation | None = None
-        self.scope_assembler = ScopeAssembler(repo_location)
+        self.scope_assembler = ScopeAssembler(repo_location, describe=not no_llm)
         self.scope_analysis_agent: ScopeAnalysisAgent | None = None
         # Semantic analysis degrades to the deterministic names rather than failing the run, so
         # count the scopes that took that path: nothing else in the output says it happened.
@@ -761,6 +769,8 @@ class DiagramGenerator:
             return AffinityGrouper()
         if choice == "kinship":
             return KinshipGrouper()
+        if self.no_llm:
+            raise ValueError(f"{GROUPER_ENV}={choice!r} needs a model; with no_llm use one of: affinity, kinship")
         if self.static_analysis is None:
             raise PlannerUnavailableError("no LLM was initialised before clustering")
         if self._agent_llm is None:
@@ -790,7 +800,7 @@ class DiagramGenerator:
     ) -> None:
         """Apply bounded semantic enrichment while preserving deterministic scope structure."""
         try:
-            if editable_group_ids:
+            if editable_group_ids and not self.no_llm:
                 self._apply_scope_semantics(
                     scope, analysis, editable_group_ids, locked_name_ids, changed_files, incremental
                 )
@@ -973,6 +983,21 @@ class DiagramGenerator:
             if group.children is not None:
                 scopes.extend(DiagramGenerator._cluster_scopes(group.children))
         return scopes
+
+    def _llm_metadata(self) -> dict[str, str]:
+        """The ``metadata.llm`` block: whether a model was used and, when one was, which."""
+        if self.no_llm:
+            return {"mode": "none"}
+        model = getattr(self._agent_llm, "model_name", None) or getattr(self._agent_llm, "model", None)
+        return {"mode": "llm", "model": str(model)} if model else {"mode": "llm"}
+
+    def _select_static_key_edges(
+        self, root_analysis: AnalysisInsights, sub_analyses: dict[str, AnalysisInsights]
+    ) -> None:
+        """Without a model nothing picks key edges, so every relation gets its busiest static ones."""
+        if self.no_llm:
+            for scope in (root_analysis, *sub_analyses.values()):
+                select_static_key_edges(scope, self.repo_location)
 
     def _tree_spec_dict(self) -> dict:
         return self.tree_spec.to_dict() if self.tree_spec is not None else {}
@@ -1440,6 +1465,7 @@ class DiagramGenerator:
                 sub_expandable_ids=sub_expandable_ids,
                 depth_cap=self.depth_cap,
                 tree_spec=self._tree_spec_dict(),
+                llm=self._llm_metadata(),
             )
         finally:
             for scope, scope_relations in zip(scopes, relations):
@@ -1504,6 +1530,7 @@ class DiagramGenerator:
             )
         root_analysis.components_relations = global_relations
         file_nested_relation_edges(root_analysis, sub_analyses, self.repo_location)
+        self._select_static_key_edges(root_analysis, sub_analyses)
         return global_relations
 
     def finalize_for_save(
@@ -1523,6 +1550,7 @@ class DiagramGenerator:
             self.tree_spec.reroot(absorbed_ids)
         assert_scope_containment(root_analysis, sub_analyses)
         distinguish_expanded_component_names(root_analysis, sub_analyses)
+        self._select_static_key_edges(root_analysis, sub_analyses)
 
     def finalize_and_save(
         self,
@@ -1570,6 +1598,7 @@ class DiagramGenerator:
             sub_expandable_ids=sub_expandable_ids,
             depth_cap=self.depth_cap,
             tree_spec=self._tree_spec_dict(),
+            llm=self._llm_metadata(),
         ).resolve()
         if persist_side_artifacts:
             self._write_file_coverage()

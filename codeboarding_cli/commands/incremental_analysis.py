@@ -37,7 +37,7 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     run_paths.output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        bootstrap_environment(run_paths.output_dir, args.binary_location)
+        bootstrap_environment(run_paths.output_dir, args.binary_location, args.no_llm)
     except LLMConfigError as exc:
         logger.warning("Incremental bootstrap failed: LLM provider not configured: %s", exc)
         _emit({"mode": RunMode.INCREMENTAL, "error": str(exc), "kind": "api_key_missing"})
@@ -52,7 +52,7 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     mode = RunMode.INCREMENTAL
 
     try:
-        analysis_path = run_incremental(run_paths, run_context, monitoring_enabled=should_monitor)
+        analysis_path = run_incremental(run_paths, run_context, monitoring_enabled=should_monitor, no_llm=args.no_llm)
     except EngineChangedError as exc:
         # Why: an engine release reaches CI unasked, and nobody is there to answer a prompt.
         logger.warning("%s Running a full analysis instead.", exc)
@@ -63,6 +63,7 @@ def run_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             depth_cap=exc.depth_cap,
             monitoring_enabled=should_monitor,
             force_full=True,
+            no_llm=args.no_llm,
         )
     except BaselineUnavailableError as exc:
         # Expected: no baseline, or diff failed against the requested base ref.

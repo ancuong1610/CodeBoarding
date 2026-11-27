@@ -32,6 +32,12 @@ def _build_shared_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Path to the binary directory for language servers (overrides ~/.codeboarding/servers/)",
     )
+    shared.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Analyse without any LLM: no provider config or key is read; names stay deterministic, "
+        "descriptions are empty and key edges are the busiest static call edges",
+    )
     shared.add_argument("--enable-monitoring", action="store_true", help="Enable monitoring")
     return shared
 

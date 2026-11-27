@@ -306,3 +306,25 @@ def test_track_analysis_env_run_id_overrides_self(captured, monkeypatch):
 
     assert props_for(captured, "analysis_started")["run_id"] == "vscode-run"
     assert props_for(captured, "analysis_completed")["run_id"] == "vscode-run"
+
+
+def test_track_analysis_of_a_no_llm_run_reports_no_model_or_tokens(captured, monkeypatch):
+    monkeypatch.setattr(
+        events,
+        "_token_usage",
+        lambda: events.TokenSnapshot(model_name="m", total_tokens=5, input_tokens=3, output_tokens=2),
+    )
+
+    class Generator:
+        no_llm = True
+        run_id = "r3"
+
+        @track_analysis
+        def generate_analysis(self):
+            return "ok"
+
+    Generator().generate_analysis()
+
+    completed = props_for(captured, "analysis_completed")
+    assert completed["status"] == "success"
+    assert not {"model_name", "total_tokens", "input_tokens", "output_tokens"} & completed.keys()

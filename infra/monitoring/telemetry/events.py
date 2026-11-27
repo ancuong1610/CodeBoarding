@@ -197,6 +197,7 @@ def track_analysis(func):
             ),
         )
 
+        no_llm = bool(getattr(instance, "no_llm", False))
         before = _token_usage()
         started = time.monotonic()
         # Expose run_id to nested emitters (e.g. the scanner) for this run only.
@@ -213,6 +214,8 @@ def track_analysis(func):
         finally:
             _current_run_id.reset(run_id_token)
             after = _token_usage()
+            # Why: a run with no model has no model name or token counts to report.
+            model_fields = {"model_name", "total_tokens", "input_tokens", "output_tokens"}
             telemetry.capture(
                 "analysis_completed",
                 AnalysisCompleted(
@@ -226,7 +229,7 @@ def track_analysis(func):
                     output_tokens=after.output_tokens - before.output_tokens,
                     run_id=run_id,
                     depth_cap=depth_cap,
-                ).model_dump(exclude_none=True),
+                ).model_dump(exclude_none=True, exclude=model_fields if no_llm else None),
             )
             if exc is not None:
                 exc_props: dict = {"command": command, "version": _app_version()}

@@ -7,22 +7,21 @@ from unittest.mock import MagicMock, patch
 from codeboarding_cli.bootstrap import bootstrap_environment
 
 
-def _bootstrap(tmp_path: Path, binary_location: Path | None) -> tuple[MagicMock, MagicMock, MagicMock]:
+PROVIDER_STEPS = ("ensure_config_template", "load_user_config", "configure_models", "validate_api_key_provided")
+
+
+def _bootstrap(
+    tmp_path: Path, binary_location: Path | None, no_llm: bool = False, mocks: dict | None = None
+) -> tuple[MagicMock, MagicMock, MagicMock]:
     with ExitStack() as stack:
-        for name in (
-            "setup_logging",
-            "ensure_config_template",
-            "load_user_config",
-            "configure_models",
-            "validate_api_key_provided",
-            "load_plugins",
-            "get_registries",
-        ):
-            stack.enter_context(patch(f"codeboarding_cli.bootstrap.{name}"))
+        for name in ("setup_logging", *PROVIDER_STEPS, "load_plugins", "get_registries"):
+            mock = stack.enter_context(patch(f"codeboarding_cli.bootstrap.{name}"))
+            if mocks is not None:
+                mocks[name] = mock
         ensure = stack.enter_context(patch("codeboarding_cli.bootstrap.ensure_tools"))
         on_demand = stack.enter_context(patch("codeboarding_cli.bootstrap.enable_on_demand_install"))
         update = stack.enter_context(patch("codeboarding_cli.bootstrap.update_config"))
-        bootstrap_environment(tmp_path, binary_location)
+        bootstrap_environment(tmp_path, binary_location, no_llm)
     return ensure, on_demand, update
 
 
@@ -38,3 +37,11 @@ def test_given_binaries_install_nothing(tmp_path: Path):
     ensure.assert_not_called()
     on_demand.assert_not_called()
     update.assert_called_once_with(tmp_path / "bin")
+
+
+def test_no_llm_reads_no_provider_config_and_validates_no_key(tmp_path: Path):
+    mocks: dict[str, MagicMock] = {}
+    _bootstrap(tmp_path, None, no_llm=True, mocks=mocks)
+    for name in PROVIDER_STEPS:
+        mocks[name].assert_not_called()
+    mocks["load_plugins"].assert_called_once()

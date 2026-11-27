@@ -73,6 +73,11 @@ class AnalysisMetadata(BaseModel):
         "written before it existed.",
     )
     format_version: str = Field(description="Layout of the analysis.json document.")
+    llm: dict[str, str] = Field(
+        default_factory=dict,
+        description="How the run used a model: mode 'none' (no model was called) or 'llm' with the model id when known. "
+        "Empty in a document written before it existed.",
+    )
 
 
 # The analysis.json document. The writer builds it and the reader validates into it, so a file that
@@ -241,6 +246,7 @@ def build_unified_analysis_json(
     sub_analyses: dict[str, tuple[AnalysisInsights, list[Component]]] | None = None,
     file_coverage_summary: FileCoverageSummary | None = None,
     tree_spec: dict | None = None,
+    llm: dict[str, str] | None = None,
 ) -> str:
     """Build the analysis.json document for an analysis and its nested sub-analyses.
 
@@ -288,6 +294,7 @@ def build_unified_analysis_json(
         or FileCoverageSummary(total_files=0, analyzed=0, not_analyzed=0, not_analyzed_by_reason={}),
         tree_spec=tree_spec or {},
         format_version=ANALYSIS_FORMAT_VERSION,
+        llm=llm or {},
     )
     document = AnalysisDocument(
         metadata=metadata,

@@ -33,8 +33,11 @@ logger = logging.getLogger(__name__)
 class ScopeAssembler:
     """Materialize authoritative component membership and static relations."""
 
-    def __init__(self, repo_dir: Path) -> None:
+    def __init__(self, repo_dir: Path, *, describe: bool = True) -> None:
         self.repo_dir = repo_dir
+        # Why: with no model there is nothing to describe a component with, and the deterministic
+        # placeholder text would read as a description.
+        self.describe = describe
 
     def build(self, scope: ClusterScopeResult) -> AnalysisInsights:
         """Build a complete deterministic analysis for one scope."""
@@ -50,7 +53,7 @@ class ScopeAssembler:
             components.append(
                 Component(
                     name=group.unique_name(taken),
-                    description=self._fallback_description(scope, group, self.repo_dir),
+                    description=self._fallback_description(scope, group, self.repo_dir) if self.describe else "",
                     key_entities=[],
                     source_cluster_ids=CodeBoardingClusterIds.from_graph_ids(set(group.cluster_ids)),
                     component_id=group.group_id,
@@ -58,7 +61,7 @@ class ScopeAssembler:
             )
 
         analysis = AnalysisInsights(
-            description=f"Deterministic component structure for scope {scope.scope_id}.",
+            description=f"Deterministic component structure for scope {scope.scope_id}." if self.describe else "",
             components=components,
             components_relations=[],
         )

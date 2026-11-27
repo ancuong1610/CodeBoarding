@@ -55,6 +55,7 @@ def build_generator(
     monitoring_enabled: bool = False,
     static_analyzer=None,
     changes=None,
+    no_llm: bool = False,
 ) -> DiagramGenerator:
     return DiagramGenerator(
         repo_location=run_paths.repo_path,
@@ -67,6 +68,7 @@ def build_generator(
         monitoring_enabled=monitoring_enabled,
         static_analyzer=static_analyzer,
         changes=changes,
+        no_llm=no_llm,
     )
 
 
@@ -78,6 +80,7 @@ def run_full(
     force_full: bool = False,
     static_analyzer=None,
     source_sha: str | None = None,
+    no_llm: bool = False,
 ) -> Path:
     """Full analysis scope — rebuild the whole diagram from scratch."""
     logger.info(f"Running FULL analysis workflow for repo '{run_paths.project_name}'.")
@@ -87,6 +90,7 @@ def run_full(
         depth_cap=depth_cap,
         monitoring_enabled=monitoring_enabled,
         static_analyzer=static_analyzer,
+        no_llm=no_llm,
     )
     generator.force_full_analysis = force_full
     generator.source_sha = source_sha
@@ -103,6 +107,7 @@ def run_partial(
     run_paths: RunPaths,
     run_context: RunContext,
     component_id: str,
+    no_llm: bool = False,
 ) -> None:
     """Partial scope — regenerate a single component within an existing analysis.
 
@@ -151,7 +156,7 @@ def run_partial(
         logger.error(f"Component with ID '{component_id}' not found in analysis")
         return
 
-    generator = build_generator(run_paths, run_context, depth_cap=depth_cap, changes=ChangeSet(files=[]))
+    generator = build_generator(run_paths, run_context, depth_cap=depth_cap, changes=ChangeSet(files=[]), no_llm=no_llm)
     generator.source_sha = current_source_hash
     # A component at the persisted cap needs one additional level prepared for expansion.
     generator.prepare_analysis(
@@ -185,6 +190,7 @@ def run_incremental(
     run_context: RunContext,
     monitoring_enabled: bool = False,
     static_analyzer=None,
+    no_llm: bool = False,
 ) -> Path:
     """Incremental scope — cluster-driven update of an existing ``analysis.json``.
 
@@ -218,6 +224,7 @@ def run_incremental(
         monitoring_enabled=monitoring_enabled,
         static_analyzer=static_analyzer,
         changes=changes,
+        no_llm=no_llm,
     )
     return _run_from_baseline(generator, _load_baseline(run_paths.output_dir))
 

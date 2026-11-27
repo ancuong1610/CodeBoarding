@@ -70,6 +70,7 @@ class TestGenerateAnalysis(unittest.TestCase):
                 monitoring_enabled=False,
                 static_analyzer=None,
                 changes=None,
+                no_llm=False,
             )
             mock_generator.generate_analysis.assert_called_once()
 
